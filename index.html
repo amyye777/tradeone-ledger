@@ -182,7 +182,8 @@
     <div class="card">
       <h2 id="peopleTitle"></h2>
       <form id="peopleForm">
-        <label style="grid-column:span 2"><span id="lblPName"></span><input type="text" id="p_name" required></label>
+        <label><span id="lblPName"></span><input type="text" id="p_name" required></label>
+        <label><span id="lblPEmail"></span><input type="email" id="p_email"></label>
         <div><button class="btn" type="submit" id="btnAddPerson"></button></div>
       </form>
       <div style="margin-top:12px; overflow-x:auto"><table>
@@ -242,10 +243,10 @@ const I18N = {
     importHintInvest: "读取第一个工作表，第一行为表头，列顺序不限。需要的列：日期、投资人、金额、方式（银行转账/现金/其他）、项目名称、备注。投资人不存在时会自动新建。",
     sTotalInvest: "累计投资 (KRW)", sTotalIncome: "累计收入 (KRW)", sTotalExpense: "累计支出 (KRW)", sBalance: "账面余额 (KRW)",
     sumPersonTitle: "每人投资与经手支出",
-    peopleTitle: "人员管理", lblPName: "姓名", btnAddPerson: "添加人员",
+    peopleTitle: "人员管理", lblPName: "姓名", lblPEmail: "登录邮箱", btnAddPerson: "添加人员",
     colDate: "日期", colType: "类型", colCategory: "类别", colAmount: "金额", colCurrency: "币种", colPerson: "经手人", colProject: "项目名称", colMemo: "摘要", colAction: "操作",
     colInvestor: "投资人", colMethod: "方式", colInvested: "累计投资", colSpent: "经手支出", colNet: "净投入",
-    colName: "姓名", colCount: "记录数", colDelete: "删除",
+    colName: "姓名", colEmail: "登录邮箱", colCount: "记录数", colDelete: "删除",
     empty: "暂无数据", confirmDel: "确定删除这条记录吗？", noPerson: "请先在「人员设置」添加人员",
     cats: ["货款收入","运费","关税/税费","物流费","样品费","办公费","工资","汇兑损益","其他"],
     catsIncome: ["销售收入","退款","其他收入"],
@@ -272,10 +273,10 @@ const I18N = {
     importHintInvest: "첫 번째 시트의 첫 행을 헤더로 읽습니다(열 순서 무관). 필요 항목: 날짜, 투자자, 금액, 방식(계좌이체/현금/기타), 프로젝트명, 비고. 없는 투자자는 자동 추가됩니다.",
     sTotalInvest: "누적 투자 (KRW)", sTotalIncome: "누적 수입 (KRW)", sTotalExpense: "누적 지출 (KRW)", sBalance: "장부 잔액 (KRW)",
     sumPersonTitle: "담당자별 투자 및 지출",
-    peopleTitle: "담당자 관리", lblPName: "이름", btnAddPerson: "담당자 추가",
+    peopleTitle: "담당자 관리", lblPName: "이름", lblPEmail: "로그인 이메일", btnAddPerson: "담당자 추가",
     colDate: "날짜", colType: "구분", colCategory: "분류", colAmount: "금액", colCurrency: "통화", colPerson: "담당자", colProject: "프로젝트명", colMemo: "적요", colAction: "삭제",
     colInvestor: "투자자", colMethod: "방식", colInvested: "누적 투자", colSpent: "담당 지출", colNet: "순투자",
-    colName: "이름", colCount: "건수", colDelete: "삭제",
+    colName: "이름", colEmail: "로그인 이메일", colCount: "건수", colDelete: "삭제",
     empty: "데이터가 없습니다", confirmDel: "이 기록을 삭제하시겠습니까?", noPerson: "먼저 '담당자 설정'에서 담당자를 추가하세요",
     cats: ["상품 대금","운임","관세/세금","물류비","샘플비","사무비","급여","환차손익","기타"],
     catsIncome: ["판매 수입","환불","기타 수입"],
@@ -331,12 +332,12 @@ function labelToType(s){ return /收入|수입|income/i.test(String(s)) ? "incom
 
 async function pull(){
   const [p, l, i] = await Promise.all([
-    sb.from("people").select("id,name").order("id"),
+    sb.from("people").select("id,name,email").order("id"),
     sb.from("ledger").select("*").order("entry_date", { ascending:false }),
     sb.from("invest").select("*").order("invest_date", { ascending:false })
   ]);
   if (p.error || l.error || i.error) throw new Error((p.error||l.error||i.error).message);
-  data.people = p.data.map(r => ({ row:r.id, name:r.name }));
+  data.people = p.data.map(r => ({ row:r.id, name:r.name, email:r.email || "" }));
   data.ledger = l.data.map(r => ({
     row:r.id, date:r.entry_date, type:r.type, category:r.category,
     amount:Number(r.amount), currency:r.currency, person:r.person, project:r.project, memo:r.memo
@@ -351,7 +352,7 @@ async function pull(){
 // 按表格的列顺序（与之前的 Excel 列一致）插入一行
 async function addRow(sheet, values){
   if (sheet === SHEET.people){
-    const { error } = await sb.from("people").insert({ name: values[0] });
+    const { error } = await sb.from("people").insert({ name: values[0], email: values[1] || null });
     if (error) throw error;
   } else if (sheet === SHEET.ledger){
     const { error } = await sb.from("ledger").insert({
@@ -481,10 +482,10 @@ function renderSummary(){
 }
 
 function renderPeople(){
-  $("peopleHead").innerHTML = [t("colName"),t("colDelete")].map(h=>`<th>${h}</th>`).join("");
+  $("peopleHead").innerHTML = [t("colName"),t("colEmail"),t("colDelete")].map(h=>`<th>${h}</th>`).join("");
   $("peopleBody").innerHTML = data.people.length ? data.people.map(p=>`
-    <tr><td>${escapeHtml(p.name)}</td><td><button class="btn danger" data-del="people" data-row="${p.row}">${t("colDelete")}</button></td></tr>`).join("")
-    : `<tr><td colspan="2" class="empty">${t("empty")}</td></tr>`;
+    <tr><td>${escapeHtml(p.name)}</td><td>${escapeHtml(p.email||"")}</td><td><button class="btn danger" data-del="people" data-row="${p.row}">${t("colDelete")}</button></td></tr>`).join("")
+    : `<tr><td colspan="3" class="empty">${t("empty")}</td></tr>`;
 }
 
 function renderAll(){
@@ -545,10 +546,11 @@ $("investForm").addEventListener("submit", e=>{
 $("peopleForm").addEventListener("submit", e=>{
   e.preventDefault();
   const name = $("p_name").value.trim();
+  const email = $("p_email").value.trim().toLowerCase();
   if (!name) return;
   if (data.people.some(p=>p.name===name)){ notify(t("dupPerson")); return; }
   busy($("btnAddPerson"), async ()=>{
-    await addRow(SHEET.people, [name]);
+    await addRow(SHEET.people, [name, email]);
     e.target.reset();
     await pull();
   });
