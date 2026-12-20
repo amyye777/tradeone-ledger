@@ -1,0 +1,702 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TradeOne 记账系统</title>
+<meta name="claude:search" content="TradeOne 外贸公司记账页面，需要管理员登录后使用，记录账目、投资和人员，数据保存在 Supabase。">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+  :root { --primary:#1f4e79; --income:#2e7d32; --expense:#c62828; --bg:#f4f6f8; --card:#fff; --border:#d9e0e7; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:"Microsoft YaHei","Malgun Gothic",sans-serif; background:var(--bg); color:#222; font-size:14px; }
+  header { background:var(--primary); color:#fff; padding:12px 20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
+  header h1 { font-size:18px; margin:0; }
+  .lang button { background:transparent; color:#fff; border:1px solid #fff; padding:4px 10px; cursor:pointer; border-radius:4px; }
+  .lang button.active { background:#fff; color:var(--primary); }
+  nav { display:flex; gap:4px; background:#fff; border-bottom:1px solid var(--border); padding:0 12px; flex-wrap:wrap; }
+  nav button { border:none; background:none; padding:12px 14px; cursor:pointer; font-size:14px; border-bottom:3px solid transparent; }
+  nav button.active { border-bottom-color:var(--primary); color:var(--primary); font-weight:bold; }
+  main { padding:16px; max-width:1100px; margin:0 auto; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:6px; padding:16px; margin-bottom:16px; }
+  .card h2 { font-size:16px; margin:0 0 12px; color:var(--primary); }
+  form { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; align-items:end; }
+  label { display:flex; flex-direction:column; font-size:12px; color:#555; gap:4px; }
+  input, select, textarea { padding:7px; border:1px solid var(--border); border-radius:4px; font-size:14px; font-family:inherit; }
+  .btn { background:var(--primary); color:#fff; border:none; padding:8px 14px; border-radius:4px; cursor:pointer; }
+  .btn:disabled { opacity:.6; cursor:wait; }
+  .btn.secondary { background:#607d8b; }
+  .btn.danger { background:var(--expense); padding:4px 8px; font-size:12px; }
+  .btn.google { background:#fff; color:#333; border:1px solid var(--border); width:100%; }
+  table { width:100%; border-collapse:collapse; background:#fff; }
+  th, td { padding:8px; border-bottom:1px solid var(--border); text-align:left; }
+  th { background:#eef3f8; font-weight:600; }
+  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
+  .inc { color:var(--income); } .exp { color:var(--expense); }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; margin-bottom:16px; }
+  .stat { background:#fff; border:1px solid var(--border); border-radius:6px; padding:14px; }
+  .stat .label { font-size:12px; color:#666; }
+  .stat .value { font-size:20px; font-weight:bold; margin-top:4px; }
+  .toolbar { display:flex; justify-content:space-between; margin-bottom:8px; flex-wrap:wrap; gap:8px; }
+  .hidden { display:none !important; }
+  .empty { color:#888; text-align:center; padding:20px; }
+  .hint { font-size:12px; color:#666; margin:0 0 10px; line-height:1.5; }
+  .msg { margin-top:10px; font-size:13px; line-height:1.5; }
+  .ok { color:var(--income); } .err { color:var(--expense); }
+  #toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:#333; color:#fff; padding:10px 16px; border-radius:6px; max-width:90%; z-index:10; }
+  #modal { position:fixed; inset:0; background:rgba(0,0,0,.4); display:flex; align-items:center; justify-content:center; z-index:20; }
+  #modal .box { background:#fff; padding:18px; border-radius:8px; max-width:340px; width:90%; }
+  #modal .actions { display:flex; gap:8px; justify-content:flex-end; margin-top:14px; }
+  #csvBox { width:100%; height:160px; margin-top:10px; }
+  #loginBox { max-width:420px; margin:40px auto; }
+  #userBar { display:flex; gap:10px; align-items:center; font-size:12px; }
+  #userBar button { background:transparent; color:#fff; border:1px solid #fff; padding:3px 8px; border-radius:4px; cursor:pointer; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="appTitle"></h1>
+  <div id="userBar" class="hidden"><span id="userEmail"></span><button id="btnLogout"></button></div>
+  <div class="lang">
+    <button data-lang="zh" class="active">中文</button>
+    <button data-lang="ko">한국어</button>
+  </div>
+</header>
+
+<!-- 登录框：没有登录时显示 -->
+<section id="loginBox" class="card hidden">
+  <h2 id="loginTitle"></h2>
+  <form id="loginForm" style="display:block">
+    <label style="margin-bottom:10px"><span id="lblLEmail"></span><input type="email" id="lEmail" required></label>
+    <label style="margin-bottom:10px"><span id="lblLPass"></span><input type="password" id="lPass" required></label>
+    <button type="submit" class="btn" id="btnLogin" style="width:100%"></button>
+  </form>
+  <div style="text-align:center; margin:12px 0; color:#888; font-size:13px;" id="orText"></div>
+  <button type="button" class="btn google" id="btnGoogle"></button>
+  <div id="loginMsg" class="msg"></div>
+</section>
+
+<!-- 主界面：登录后显示 -->
+<div id="appBox" class="hidden">
+<nav>
+  <button data-tab="ledger" class="active" id="tabLedger"></button>
+  <button data-tab="invest" id="tabInvest"></button>
+  <button data-tab="summary" id="tabSummary"></button>
+  <button data-tab="people" id="tabPeople"></button>
+</nav>
+
+<main>
+  <div id="banner" class="msg err hidden"></div>
+
+  <section id="tab-ledger">
+    <div class="card">
+      <h2 id="ledgerFormTitle"></h2>
+      <form id="ledgerForm">
+        <label><span id="lblDate"></span><input type="date" id="l_date" required></label>
+        <label><span id="lblType"></span>
+          <select id="l_type">
+            <option value="income" id="optIncome"></option>
+            <option value="expense" id="optExpense"></option>
+          </select>
+        </label>
+        <label><span id="lblCategory"></span><select id="l_category"></select></label>
+        <label><span id="lblAmount"></span><input type="number" id="l_amount" min="0" step="1" required></label>
+        <label><span id="lblPerson"></span><select id="l_person"></select></label>
+        <label><span id="lblCurrency"></span><select id="l_currency"></select></label>
+        <label style="grid-column:span 2"><span id="lblProject"></span><input type="text" id="l_project"></label>
+        <label style="grid-column:span 2"><span id="lblMemo"></span><input type="text" id="l_memo"></label>
+        <div><button class="btn" type="submit" id="btnAddLedger"></button></div>
+      </form>
+    </div>
+    <div class="card">
+      <div class="toolbar">
+        <h2 id="ledgerListTitle"></h2>
+        <div>
+          <button class="btn secondary" id="btnExportLedger"></button>
+          <button class="btn secondary" id="btnImportLedger"></button>
+          <input type="file" id="fileLedger" accept=".xlsx,.xls,.csv" class="hidden">
+        </div>
+      </div>
+      <p class="hint" id="importHintLedger"></p>
+      <div style="overflow-x:auto"><table>
+        <thead><tr id="ledgerHead"></tr></thead>
+        <tbody id="ledgerBody"></tbody>
+      </table></div>
+    </div>
+  </section>
+
+  <section id="tab-invest" class="hidden">
+    <div class="card">
+      <h2 id="investFormTitle"></h2>
+      <form id="investForm">
+        <label><span id="lblIDate"></span><input type="date" id="i_date" required></label>
+        <label><span id="lblIPerson"></span><select id="i_person"></select></label>
+        <label><span id="lblIAmount"></span><input type="number" id="i_amount" min="0" step="1" required></label>
+        <label><span id="lblIMethod"></span>
+          <select id="i_method">
+            <option value="bank" id="optBank"></option>
+            <option value="cash" id="optCash"></option>
+            <option value="other" id="optOther"></option>
+          </select>
+        </label>
+        <label style="grid-column:span 2"><span id="lblIProject"></span><input type="text" id="i_project"></label>
+        <label style="grid-column:span 2"><span id="lblIMemo"></span><input type="text" id="i_memo"></label>
+        <div><button class="btn" type="submit" id="btnAddInvest"></button></div>
+      </form>
+    </div>
+    <div class="card">
+      <div class="toolbar">
+        <h2 id="investListTitle"></h2>
+        <div>
+          <button class="btn secondary" id="btnExportInvest"></button>
+          <button class="btn secondary" id="btnImportInvest"></button>
+          <input type="file" id="fileInvest" accept=".xlsx,.xls,.csv" class="hidden">
+        </div>
+      </div>
+      <p class="hint" id="importHintInvest"></p>
+      <div style="overflow-x:auto"><table>
+        <thead><tr id="investHead"></tr></thead>
+        <tbody id="investBody"></tbody>
+      </table></div>
+    </div>
+  </section>
+
+  <section id="tab-summary" class="hidden">
+    <div class="stats">
+      <div class="stat"><div class="label" id="sTotalInvest"></div><div class="value inc" id="vTotalInvest">0</div></div>
+      <div class="stat"><div class="label" id="sTotalIncome"></div><div class="value inc" id="vTotalIncome">0</div></div>
+      <div class="stat"><div class="label" id="sTotalExpense"></div><div class="value exp" id="vTotalExpense">0</div></div>
+      <div class="stat"><div class="label" id="sBalance"></div><div class="value" id="vBalance">0</div></div>
+    </div>
+    <div class="card">
+      <h2 id="sumPersonTitle"></h2>
+      <div style="overflow-x:auto"><table>
+        <thead><tr id="sumPersonHead"></tr></thead>
+        <tbody id="sumPersonBody"></tbody>
+      </table></div>
+    </div>
+  </section>
+
+  <section id="tab-people" class="hidden">
+    <div class="card">
+      <h2 id="peopleTitle"></h2>
+      <form id="peopleForm">
+        <label style="grid-column:span 2"><span id="lblPName"></span><input type="text" id="p_name" required></label>
+        <div><button class="btn" type="submit" id="btnAddPerson"></button></div>
+      </form>
+      <div style="margin-top:12px; overflow-x:auto"><table>
+        <thead><tr id="peopleHead"></tr></thead>
+        <tbody id="peopleBody"></tbody>
+      </table></div>
+    </div>
+  </section>
+
+  <div class="card">
+    <h2 id="backupTitle"></h2>
+    <p class="hint" id="backupHint"></p>
+    <button class="btn secondary" id="btnCopyCsvAll"></button>
+    <textarea id="csvBox" class="hidden"></textarea>
+  </div>
+</main>
+</div>
+
+<div id="toast" class="hidden"></div>
+<div id="modal" class="hidden">
+  <div class="box">
+    <p id="modalMsg"></p>
+    <div class="actions">
+      <button class="btn secondary" id="modalCancel"></button>
+      <button class="btn danger" id="modalOk"></button>
+    </div>
+  </div>
+</div>
+
+<script>
+const SUPABASE_URL = "https://ulitadsslodfaokwaswb.supabase.co";
+const SUPABASE_KEY = "sb_publishable_GGYmbK7nGLb7Si83_NK9Xg_Kt3gk7KK";
+
+// 平台页面可能不允许 localStorage，失败时改用页面内存保存
+const memStore = {};
+const safeStorage = {
+  getItem: k => { try { return localStorage.getItem(k); } catch (e) { return memStore[k] ?? null; } },
+  setItem: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { memStore[k] = v; } },
+  removeItem: k => { try { localStorage.removeItem(k); } catch (e) { delete memStore[k]; } }
+};
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
+  auth: { persistSession: true, detectSessionInUrl: true, storage: safeStorage }
+});
+
+const I18N = {
+  zh: {
+    appTitle: "TradeOne 记账系统",
+    loginTitle: "管理员登录", lblLEmail: "邮箱", lblLPass: "密码", btnLogin: "登录", orText: "或", btnGoogle: "使用 Google 登录", btnLogout: "退出",
+    tabLedger: "记账", tabInvest: "投资记录", tabSummary: "汇总", tabPeople: "人员设置",
+    ledgerFormTitle: "新增账目", ledgerListTitle: "账目明细",
+    lblDate: "日期", lblType: "类型", lblCategory: "类别", lblAmount: "金额", lblPerson: "经手人", lblCurrency: "币种", lblProject: "项目名称", lblMemo: "摘要",
+    optIncome: "收入", optExpense: "支出", btnAddLedger: "添加", btnExportLedger: "复制CSV", btnImportLedger: "导入Excel",
+    importHintLedger: "读取第一个工作表，第一行为表头，列顺序不限。需要的列：日期、类型（收入/支出）、类别、金额、币种（韩元/人民币/美元）、经手人、项目名称、摘要。经手人不存在时会自动新建。",
+    investFormTitle: "新增投资", investListTitle: "投资明细",
+    lblIDate: "投资日期", lblIPerson: "投资人", lblIAmount: "投资金额 (KRW)", lblIMethod: "出资方式", lblIProject: "项目名称", lblIMemo: "备注",
+    optBank: "银行转账", optCash: "现金", optOther: "其他", btnAddInvest: "添加投资", btnExportInvest: "复制CSV", btnImportInvest: "导入Excel",
+    importHintInvest: "读取第一个工作表，第一行为表头，列顺序不限。需要的列：日期、投资人、金额、方式（银行转账/现金/其他）、项目名称、备注。投资人不存在时会自动新建。",
+    sTotalInvest: "累计投资 (KRW)", sTotalIncome: "累计收入 (KRW)", sTotalExpense: "累计支出 (KRW)", sBalance: "账面余额 (KRW)",
+    sumPersonTitle: "每人投资与经手支出",
+    peopleTitle: "人员管理", lblPName: "姓名", btnAddPerson: "添加人员",
+    colDate: "日期", colType: "类型", colCategory: "类别", colAmount: "金额", colCurrency: "币种", colPerson: "经手人", colProject: "项目名称", colMemo: "摘要", colAction: "操作",
+    colInvestor: "投资人", colMethod: "方式", colInvested: "累计投资", colSpent: "经手支出", colNet: "净投入",
+    colName: "姓名", colCount: "记录数", colDelete: "删除",
+    empty: "暂无数据", confirmDel: "确定删除这条记录吗？", noPerson: "请先在「人员设置」添加人员",
+    cats: ["货款收入","运费","关税/税费","物流费","样品费","办公费","工资","汇兑损益","其他"],
+    catsIncome: ["销售收入","退款","其他收入"],
+    currencies: [["KRW","韩元 (KRW)"],["CNY","人民币 (CNY)"],["USD","美元 (USD)"]],
+    backupTitle: "备份", backupHint: "把全部账目复制到剪贴板，可粘贴到表格里保存。",
+    btnCopyCsvAll: "复制全部数据",
+    netErr: "操作失败", rowChanged: "删除失败，请刷新后重试", dupPerson: "该人员已存在",
+    ok: "确定", cancel: "取消", copied: "已复制到剪贴板", copyManual: "无法自动复制，请在下方文本框中手动复制",
+    importDone: "导入完成：成功 {a} 条，跳过 {s} 条（日期或金额无效），新增人员 {p} 人",
+    importEmpty: "文件中没有数据", importBadHeader: "表头缺少「日期」或「金额」列", xlsxMissing: "无法加载Excel解析库，请确认已联网后重新打开页面。",
+    loginFail: "登录失败：", googleFail: "Google 登录失败：", needSignin: "请先登录。"
+  },
+  ko: {
+    appTitle: "TradeOne 장부 시스템",
+    loginTitle: "관리자 로그인", lblLEmail: "이메일", lblLPass: "비밀번호", btnLogin: "로그인", orText: "또는", btnGoogle: "Google로 로그인", btnLogout: "로그아웃",
+    tabLedger: "장부", tabInvest: "투자 기록", tabSummary: "요약", tabPeople: "담당자 설정",
+    ledgerFormTitle: "거래 추가", ledgerListTitle: "거래 내역",
+    lblDate: "날짜", lblType: "구분", lblCategory: "분류", lblAmount: "금액", lblPerson: "담당자", lblCurrency: "통화", lblProject: "프로젝트명", lblMemo: "적요",
+    optIncome: "수입", optExpense: "지출", btnAddLedger: "추가", btnExportLedger: "CSV 복사", btnImportLedger: "Excel 가져오기",
+    importHintLedger: "첫 번째 시트의 첫 행을 헤더로 읽습니다(열 순서 무관). 필요 항목: 날짜, 구분(수입/지출), 분류, 금액, 통화(원/위안화/달러), 담당자, 프로젝트명, 적요. 없는 담당자는 자동 추가됩니다.",
+    investFormTitle: "투자 추가", investListTitle: "투자 내역",
+    lblIDate: "투자일", lblIPerson: "투자자", lblIAmount: "투자금액 (KRW)", lblIMethod: "출자 방식", lblIProject: "프로젝트명", lblIMemo: "비고",
+    optBank: "계좌이체", optCash: "현금", optOther: "기타", btnAddInvest: "투자 추가", btnExportInvest: "CSV 복사", btnImportInvest: "Excel 가져오기",
+    importHintInvest: "첫 번째 시트의 첫 행을 헤더로 읽습니다(열 순서 무관). 필요 항목: 날짜, 투자자, 금액, 방식(계좌이체/현금/기타), 프로젝트명, 비고. 없는 투자자는 자동 추가됩니다.",
+    sTotalInvest: "누적 투자 (KRW)", sTotalIncome: "누적 수입 (KRW)", sTotalExpense: "누적 지출 (KRW)", sBalance: "장부 잔액 (KRW)",
+    sumPersonTitle: "담당자별 투자 및 지출",
+    peopleTitle: "담당자 관리", lblPName: "이름", btnAddPerson: "담당자 추가",
+    colDate: "날짜", colType: "구분", colCategory: "분류", colAmount: "금액", colCurrency: "통화", colPerson: "담당자", colProject: "프로젝트명", colMemo: "적요", colAction: "삭제",
+    colInvestor: "투자자", colMethod: "방식", colInvested: "누적 투자", colSpent: "담당 지출", colNet: "순투자",
+    colName: "이름", colCount: "건수", colDelete: "삭제",
+    empty: "데이터가 없습니다", confirmDel: "이 기록을 삭제하시겠습니까?", noPerson: "먼저 '담당자 설정'에서 담당자를 추가하세요",
+    cats: ["상품 대금","운임","관세/세금","물류비","샘플비","사무비","급여","환차손익","기타"],
+    catsIncome: ["판매 수입","환불","기타 수입"],
+    currencies: [["KRW","원 (KRW)"],["CNY","위안화 (CNY)"],["USD","달러 (USD)"]],
+    backupTitle: "백업", backupHint: "전체 장부를 클립보드에 복사합니다. 스프레드시트에 붙여넣어 보관할 수 있습니다.",
+    btnCopyCsvAll: "전체 데이터 복사",
+    netErr: "작업 실패", rowChanged: "삭제에 실패했습니다. 새로고침 후 다시 시도하세요", dupPerson: "이미 있는 담당자입니다",
+    ok: "확인", cancel: "취소", copied: "클립보드에 복사되었습니다", copyManual: "자동 복사가 안 됩니다. 아래 입력란에서 직접 복사하세요",
+    importDone: "가져오기 완료: 성공 {a}건, 건너뜀 {s}건(날짜 또는 금액 오류), 담당자 {p}명 추가",
+    importEmpty: "파일에 데이터가 없습니다", importBadHeader: "헤더에 '날짜' 또는 '금액' 열이 없습니다", xlsxMissing: "Excel 해석 라이브러리를 불러올 수 없습니다. 인터넷 연결 후 페이지를 다시 열어 주세요.",
+    loginFail: "로그인 실패: ", googleFail: "Google 로그인 실패: ", needSignin: "먼저 로그인하세요."
+  }
+};
+
+const SHEET = { ledger:"账目", invest:"投资", people:"人员" };
+const TABLE = { "账目":"ledger", "投资":"invest", "人员":"people" };
+const METHOD_KEY = { bank:"optBank", cash:"optCash", other:"optOther" };
+const KEY_LANG = "trade_ledger_lang";
+
+let lang = (function(){ try { return localStorage.getItem(KEY_LANG) || "zh"; } catch(e){ return "zh"; } })();
+let data = { people:[], ledger:[], invest:[] };
+
+const $ = id => document.getElementById(id);
+function t(k){ return I18N[lang][k] ?? k; }
+function fmt(n){ return Number(n||0).toLocaleString(lang==="zh"?"zh-CN":"ko-KR"); }
+function escapeHtml(s){ return String(s??"").replace(/[&<>"']/g, c=>({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c])); }
+function today(){ const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset()*60000).toISOString().slice(0,10); }
+function notify(msg){ const el = $("toast"); el.textContent = msg; el.classList.remove("hidden"); clearTimeout(notify._t); notify._t = setTimeout(()=>el.classList.add("hidden"), 4000); }
+function askConfirm(msg){
+  return new Promise(res=>{
+    $("modalMsg").textContent = msg;
+    $("modal").classList.remove("hidden");
+    const done = v => { $("modal").classList.add("hidden"); $("modalOk").onclick = $("modalCancel").onclick = null; res(v); };
+    $("modalOk").onclick = ()=>done(true);
+    $("modalCancel").onclick = ()=>done(false);
+  });
+}
+
+// ===== 数据（Supabase 表：people / ledger / invest） =====
+function xlCur(v){
+  const s = String(v??"").toUpperCase();
+  if (/CNY|人民币|위안/.test(s)) return "CNY";
+  if (/USD|美元|달러/.test(s)) return "USD";
+  return "KRW";
+}
+function xlMethod(v){
+  const s = String(v??"");
+  if (/银行|转账|계좌|bank/i.test(s)) return "bank";
+  if (/现金|현금|cash/i.test(s)) return "cash";
+  return "other";
+}
+function labelToType(s){ return /收入|수입|income/i.test(String(s)) ? "income" : "expense"; }
+
+async function pull(){
+  const [p, l, i] = await Promise.all([
+    sb.from("people").select("id,name").order("id"),
+    sb.from("ledger").select("*").order("entry_date", { ascending:false }),
+    sb.from("invest").select("*").order("invest_date", { ascending:false })
+  ]);
+  if (p.error || l.error || i.error) throw new Error((p.error||l.error||i.error).message);
+  data.people = p.data.map(r => ({ row:r.id, name:r.name }));
+  data.ledger = l.data.map(r => ({
+    row:r.id, date:r.entry_date, type:r.type, category:r.category,
+    amount:Number(r.amount), currency:r.currency, person:r.person, project:r.project, memo:r.memo
+  }));
+  data.invest = i.data.map(r => ({
+    row:r.id, date:r.invest_date, person:r.person, amount:Number(r.amount),
+    method:r.method, project:r.project, memo:r.memo
+  }));
+  renderAll();
+}
+
+// 按表格的列顺序（与之前的 Excel 列一致）插入一行
+async function addRow(sheet, values){
+  if (sheet === SHEET.people){
+    const { error } = await sb.from("people").insert({ name: values[0] });
+    if (error) throw error;
+  } else if (sheet === SHEET.ledger){
+    const { error } = await sb.from("ledger").insert({
+      entry_date: values[0],
+      type: labelToType(values[1]),
+      category: values[2] || "",
+      amount: Number(values[3]),
+      currency: values[4],
+      person: values[5],
+      project: values[6] || "",
+      memo: values[7] || ""
+    });
+    if (error) throw error;
+  } else if (sheet === SHEET.invest){
+    const methodKey = Object.keys(METHOD_KEY).find(k => t(METHOD_KEY[k]) === values[3]) || xlMethod(values[3]);
+    const { error } = await sb.from("invest").insert({
+      invest_date: values[0],
+      person: values[1],
+      amount: Number(values[2]),
+      method: methodKey,
+      project: values[4] || "",
+      memo: values[5] || ""
+    });
+    if (error) throw error;
+  }
+}
+
+async function delRow(sheet, rec){
+  const { error, count } = await sb.from(TABLE[sheet]).delete({ count:"exact" }).eq("id", rec.row);
+  if (error) throw error;
+  if (count === 0) throw new Error(t("rowChanged"));
+}
+
+// ===== 登录 =====
+function showLogin(on){
+  $("loginBox").classList.toggle("hidden", !on);
+  $("appBox").classList.toggle("hidden", on);
+  $("userBar").classList.toggle("hidden", on);
+}
+async function checkSession(){
+  const { data: { session } } = await sb.auth.getSession();
+  if (session){
+    if (/access_token=/.test(window.location.hash || "")) window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    $("userEmail").textContent = session.user.email;
+    showLogin(false);
+    try { await pull(); } catch(e){ const b = $("banner"); b.textContent = t("netErr") + ": " + e.message; b.classList.remove("hidden"); }
+  } else {
+    showLogin(true);
+  }
+}
+
+// ===== 界面 =====
+function applyLang(){
+  document.documentElement.lang = lang === "zh" ? "zh" : "ko";
+  document.querySelectorAll(".lang button").forEach(b=>b.classList.toggle("active", b.dataset.lang===lang));
+  document.querySelectorAll("[id]").forEach(el=>{
+    if (typeof I18N[lang][el.id] === "string") el.textContent = I18N[lang][el.id];
+  });
+  const type = $("l_type").value;
+  const list = type==="income" ? I18N[lang].catsIncome : I18N[lang].cats;
+  $("l_category").innerHTML = list.map(c=>`<option>${escapeHtml(c)}</option>`).join("");
+  const cur = $("l_currency"), curVal = cur.value || "KRW";
+  cur.innerHTML = I18N[lang].currencies.map(([c,n])=>`<option value="${c}">${n}</option>`).join("");
+  cur.value = curVal;
+  renderAll();
+}
+
+function refreshPersonSelects(){
+  const opts = data.people.length
+    ? data.people.map(p=>`<option value="${escapeHtml(p.name)}">${escapeHtml(p.name)}</option>`).join("")
+    : `<option value="">${t("noPerson")}</option>`;
+  $("l_person").innerHTML = opts;
+  $("i_person").innerHTML = opts;
+}
+
+function renderLedger(){
+  $("ledgerHead").innerHTML = [t("colDate"),t("colType"),t("colCategory"),t("colAmount"),t("colCurrency"),t("colPerson"),t("colProject"),t("colMemo"),t("colAction")]
+    .map((h,i)=>`<th class="${i===3?'num':''}">${h}</th>`).join("");
+  $("ledgerBody").innerHTML = data.ledger.length ? data.ledger.map(r=>`
+    <tr>
+      <td>${escapeHtml(r.date)}</td>
+      <td class="${r.type==='income'?'inc':'exp'}">${t(r.type==='income'?'optIncome':'optExpense')}</td>
+      <td>${escapeHtml(r.category)}</td>
+      <td class="num">${fmt(r.amount)}</td>
+      <td>${escapeHtml(r.currency)}</td>
+      <td>${escapeHtml(r.person)}</td>
+      <td>${escapeHtml(r.project)}</td>
+      <td>${escapeHtml(r.memo)}</td>
+      <td><button class="btn danger" data-del="ledger" data-row="${r.row}">${t("colDelete")}</button></td>
+    </tr>`).join("") : `<tr><td colspan="9" class="empty">${t("empty")}</td></tr>`;
+}
+
+function renderInvest(){
+  $("investHead").innerHTML = [t("colDate"),t("colInvestor"),t("colAmount"),t("colMethod"),t("colProject"),t("colMemo"),t("colAction")]
+    .map((h,i)=>`<th class="${i===2?'num':''}">${h}</th>`).join("");
+  $("investBody").innerHTML = data.invest.length ? data.invest.map(r=>`
+    <tr>
+      <td>${escapeHtml(r.date)}</td>
+      <td>${escapeHtml(r.person)}</td>
+      <td class="num inc">${fmt(r.amount)}</td>
+      <td>${t(METHOD_KEY[r.method]||"optOther")}</td>
+      <td>${escapeHtml(r.project)}</td>
+      <td>${escapeHtml(r.memo)}</td>
+      <td><button class="btn danger" data-del="invest" data-row="${r.row}">${t("colDelete")}</button></td>
+    </tr>`).join("") : `<tr><td colspan="7" class="empty">${t("empty")}</td></tr>`;
+}
+
+function renderSummary(){
+  const sumInvest = data.invest.reduce((s,r)=>s+r.amount,0);
+  const sumIncome = data.ledger.filter(r=>r.type==="income" && r.currency==="KRW").reduce((s,r)=>s+r.amount,0);
+  const sumExpense = data.ledger.filter(r=>r.type==="expense" && r.currency==="KRW").reduce((s,r)=>s+r.amount,0);
+  $("vTotalInvest").textContent = fmt(sumInvest);
+  $("vTotalIncome").textContent = fmt(sumIncome);
+  $("vTotalExpense").textContent = fmt(sumExpense);
+  const bal = sumInvest + sumIncome - sumExpense;
+  $("vBalance").textContent = fmt(bal);
+  $("vBalance").className = "value " + (bal>=0?"inc":"exp");
+  $("sumPersonHead").innerHTML = [t("colName"),t("colInvested"),t("colSpent"),t("colNet"),t("colCount")]
+    .map((h,i)=>`<th class="${i>0&&i<4?'num':''}">${h}</th>`).join("");
+  const rows = data.people.map(p=>{
+    const inv = data.invest.filter(r=>r.person===p.name).reduce((s,r)=>s+r.amount,0);
+    const spent = data.ledger.filter(r=>r.person===p.name && r.type==="expense" && r.currency==="KRW").reduce((s,r)=>s+r.amount,0);
+    const cnt = data.invest.filter(r=>r.person===p.name).length + data.ledger.filter(r=>r.person===p.name).length;
+    return `<tr><td>${escapeHtml(p.name)}</td><td class="num inc">${fmt(inv)}</td><td class="num exp">${fmt(spent)}</td><td class="num">${fmt(inv-spent)}</td><td class="num">${cnt}</td></tr>`;
+  });
+  $("sumPersonBody").innerHTML = rows.length ? rows.join("") : `<tr><td colspan="5" class="empty">${t("empty")}</td></tr>`;
+}
+
+function renderPeople(){
+  $("peopleHead").innerHTML = [t("colName"),t("colDelete")].map(h=>`<th>${h}</th>`).join("");
+  $("peopleBody").innerHTML = data.people.length ? data.people.map(p=>`
+    <tr><td>${escapeHtml(p.name)}</td><td><button class="btn danger" data-del="people" data-row="${p.row}">${t("colDelete")}</button></td></tr>`).join("")
+    : `<tr><td colspan="2" class="empty">${t("empty")}</td></tr>`;
+}
+
+function renderAll(){
+  refreshPersonSelects();
+  renderLedger(); renderInvest(); renderSummary(); renderPeople();
+}
+
+// ===== 提交 =====
+async function busy(btn, fn){
+  btn.disabled = true;
+  try { await fn(); }
+  catch(e){ notify(t("netErr") + ": " + e.message); }
+  finally { btn.disabled = false; }
+}
+
+$("ledgerForm").addEventListener("submit", e=>{
+  e.preventDefault();
+  const person = $("l_person").value;
+  if (!person){ notify(t("noPerson")); return; }
+  busy($("btnAddLedger"), async ()=>{
+    await addRow(SHEET.ledger, [
+      $("l_date").value,
+      t($("l_type").value==="income" ? "optIncome" : "optExpense"),
+      $("l_category").value,
+      Number($("l_amount").value),
+      $("l_currency").value,
+      person,
+      $("l_project").value.trim(),
+      $("l_memo").value.trim()
+    ]);
+    e.target.reset();
+    $("l_date").value = today();
+    applyLang();
+    await pull();
+  });
+});
+
+$("investForm").addEventListener("submit", e=>{
+  e.preventDefault();
+  const person = $("i_person").value;
+  if (!person){ notify(t("noPerson")); return; }
+  busy($("btnAddInvest"), async ()=>{
+    await addRow(SHEET.invest, [
+      $("i_date").value,
+      person,
+      Number($("i_amount").value),
+      t(METHOD_KEY[$("i_method").value]),
+      $("i_project").value.trim(),
+      $("i_memo").value.trim()
+    ]);
+    e.target.reset();
+    $("i_date").value = today();
+    applyLang();
+    await pull();
+  });
+});
+
+$("peopleForm").addEventListener("submit", e=>{
+  e.preventDefault();
+  const name = $("p_name").value.trim();
+  if (!name) return;
+  if (data.people.some(p=>p.name===name)){ notify(t("dupPerson")); return; }
+  busy($("btnAddPerson"), async ()=>{
+    await addRow(SHEET.people, [name]);
+    e.target.reset();
+    await pull();
+  });
+});
+
+// 删除（按钮用事件委托）
+document.addEventListener("click", async e=>{
+  const btn = e.target.closest("[data-del]");
+  if (!btn) return;
+  const kind = btn.dataset.del, row = Number(btn.dataset.row);
+  const list = kind==="ledger" ? data.ledger : kind==="invest" ? data.invest : data.people;
+  const rec = list.find(r=>r.row===row);
+  if (!rec) return;
+  if (!(await askConfirm(t("confirmDel")))) return;
+  busy(btn, async ()=>{ await delRow(SHEET[kind], rec); await pull(); });
+});
+
+// ===== 复制备份 =====
+function toCSV(rows){
+  return rows.map(r=>r.map(v=>`"${String(v??"").replace(/"/g,'""')}"`).join(",")).join("\n");
+}
+async function copyText(text){
+  try { await navigator.clipboard.writeText(text); notify(t("copied")); }
+  catch(e){
+    const box = $("csvBox");
+    box.value = text; box.classList.remove("hidden"); box.select();
+    notify(t("copyManual"));
+  }
+}
+function ledgerCSV(){
+  const rows = [[t("colDate"),t("colType"),t("colCategory"),t("colAmount"),t("colCurrency"),t("colPerson"),t("colProject"),t("colMemo")]];
+  data.ledger.forEach(r=>rows.push([r.date,t(r.type==='income'?'optIncome':'optExpense'),r.category,r.amount,r.currency,r.person,r.project,r.memo]));
+  return toCSV(rows);
+}
+function investCSV(){
+  const rows = [[t("colDate"),t("colInvestor"),t("colAmount"),t("colMethod"),t("colProject"),t("colMemo")]];
+  data.invest.forEach(r=>rows.push([r.date,r.person,r.amount,t(METHOD_KEY[r.method]||"optOther"),r.project,r.memo]));
+  return toCSV(rows);
+}
+$("btnExportLedger").addEventListener("click", ()=>copyText(ledgerCSV()));
+$("btnExportInvest").addEventListener("click", ()=>copyText(investCSV()));
+$("btnCopyCsvAll").addEventListener("click", ()=>copyText("== 账目 ==\n" + ledgerCSV() + "\n\n== 投资 ==\n" + investCSV()));
+
+// ===== 导入 Excel =====
+function normKey(s){ return String(s??"").replace(/\(.*?\)|（.*?）/g,"").replace(/\s+/g,"").toLowerCase(); }
+const HDR = {
+  date:["日期","날짜","投资日期","투자일"],
+  type:["类型","구분"],
+  category:["类别","분류"],
+  amount:["金额","금액","投资金额","투자금액"],
+  currency:["币种","통화"],
+  person:["经手人","담당자","投资人","투자자"],
+  project:["项目名称","프로젝트명"],
+  memo:["摘要","적요","备注","비고"],
+  method:["方式","出资方式","출자방식"]
+};
+function findCol(h, key){
+  const norm = h.map(normKey);
+  for (const a of HDR[key]){ const i = norm.indexOf(normKey(a)); if (i>=0) return i; }
+  return -1;
+}
+function xlDate(v){
+  if (typeof v === "number" && window.XLSX){
+    const d = XLSX.SSF.parse_date_code(v);
+    if (d) return `${d.y}-${String(d.m).padStart(2,"0")}-${String(d.d).padStart(2,"0")}`;
+  }
+  const m = String(v??"").trim().replace(/[./]/g,"-").match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+  return m ? `${m[1]}-${m[2].padStart(2,"0")}-${m[3].padStart(2,"0")}` : "";
+}
+
+async function importFile(file, kind){
+  if (!file) return;
+  if (!window.XLSX){ notify(t("xlsxMissing")); return; }
+  const wb = XLSX.read(await file.arrayBuffer(), {type:"array"});
+  const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header:1, raw:true, defval:""});
+  if (rows.length < 2){ notify(t("importEmpty")); return; }
+  const h = rows[0], c = {};
+  Object.keys(HDR).forEach(k=>c[k] = findCol(h, k));
+  if (c.date < 0 || c.amount < 0){ notify(t("importBadHeader")); return; }
+  const g = (r,k)=> c[k] >= 0 ? r[c[k]] : "";
+  let ok = 0, skip = 0, created = 0;
+  for (const r of rows.slice(1)){
+    if (r.every(v=>String(v).trim()==="")) continue;
+    const date = xlDate(g(r,"date"));
+    const amount = Number(String(g(r,"amount")).replace(/[,\s]/g,""));
+    if (!date || !amount || isNaN(amount)){ skip++; continue; }
+    const pname = String(g(r,"person")).trim();
+    if (pname && !data.people.some(p=>p.name===pname)){
+      await addRow(SHEET.people, [pname]);
+      data.people.push({ row:-1, name:pname });
+      created++;
+    }
+    const project = String(g(r,"project")).trim(), memo = String(g(r,"memo")).trim();
+    if (kind === "ledger"){
+      await addRow(SHEET.ledger, [
+        date,
+        t(/收入|income|수입/i.test(String(g(r,"type"))) ? "optIncome" : "optExpense"),
+        String(g(r,"category")).trim(), amount, xlCur(g(r,"currency")), pname, project, memo
+      ]);
+    } else {
+      await addRow(SHEET.invest, [date, pname, amount, t(METHOD_KEY[xlMethod(g(r,"method"))]), project, memo]);
+    }
+    ok++;
+  }
+  await pull();
+  notify(t("importDone").replace("{a}",ok).replace("{s}",skip).replace("{p}",created));
+}
+
+[["ledger","Ledger"],["invest","Invest"]].forEach(([k,K])=>{
+  const btn = $("btnImport"+K), inp = $("file"+K);
+  btn.addEventListener("click", ()=>inp.click());
+  inp.addEventListener("change", e=>{ const f = e.target.files[0]; e.target.value = ""; busy(btn, ()=>importFile(f, k)); });
+});
+
+// ===== 登录事件 =====
+$("loginForm").addEventListener("submit", async e=>{
+  e.preventDefault();
+  $("btnLogin").disabled = true;
+  const { error } = await sb.auth.signInWithPassword({ email: $("lEmail").value.trim(), password: $("lPass").value });
+  $("btnLogin").disabled = false;
+  if (error) $("loginMsg").textContent = t("loginFail") + error.message;
+  else { $("loginMsg").textContent = ""; checkSession(); }
+});
+$("btnGoogle").addEventListener("click", async ()=>{
+  const { error } = await sb.auth.signInWithOAuth({ provider:"google", options:{ redirectTo: window.location.href.split("#")[0] } });
+  if (error) $("loginMsg").textContent = t("googleFail") + error.message;
+});
+$("btnLogout").addEventListener("click", async ()=>{ await sb.auth.signOut(); checkSession(); });
+sb.auth.onAuthStateChange((event)=>{ if (event === "SIGNED_IN" || event === "SIGNED_OUT") checkSession(); });
+
+// ===== 标签与语言 =====
+document.querySelectorAll("nav button").forEach(b=>b.addEventListener("click", ()=>{
+  document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("active", x===b));
+  ["ledger","invest","summary","people"].forEach(n=>$("tab-"+n).classList.toggle("hidden", n!==b.dataset.tab));
+  renderAll();
+}));
+document.querySelectorAll(".lang button").forEach(b=>b.addEventListener("click", ()=>{
+  lang = b.dataset.lang;
+  try { localStorage.setItem(KEY_LANG, lang); } catch(e){}
+  applyLang();
+}));
+$("l_type").addEventListener("change", applyLang);
+
+// ===== 启动 =====
+$("l_date").value = today();
+$("i_date").value = today();
+applyLang();
+checkSession();
+</script>
+</body>
+</html>
