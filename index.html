@@ -77,6 +77,17 @@
   <div id="loginMsg" class="msg"></div>
 </section>
 
+<!-- 设置新密码：打开重设密码或邀请链接时显示 -->
+<section id="pwBox" class="card hidden">
+  <h2>设置新密码 · 새 비밀번호 설정</h2>
+  <form id="pwForm">
+    <label style="margin-bottom:10px"><span>新密码（至少8位）· 새 비밀번호 (8자 이상)</span><input type="password" id="pw1" minlength="8" required></label>
+    <label style="margin-bottom:10px"><span>再输入一次 · 다시 입력</span><input type="password" id="pw2" minlength="8" required></label>
+    <button type="submit" class="btn" style="width:100%">保存 · 저장</button>
+  </form>
+  <div id="pwMsg" class="msg"></div>
+</section>
+
 <!-- 主界面：登录后显示 -->
 <div id="appBox" class="hidden">
 <nav>
@@ -388,12 +399,21 @@ async function delRow(sheet, rec){
 
 // ===== 登录 =====
 function showLogin(on){
+  $("pwBox").classList.add("hidden");
   $("loginBox").classList.toggle("hidden", !on);
   $("appBox").classList.toggle("hidden", on);
   $("userBar").classList.toggle("hidden", on);
 }
 async function checkSession(){
   const { data: { session } } = await sb.auth.getSession();
+  const linkType = ((window.location.hash || "").match(/type=([a-z]+)/) || [])[1];
+  if (session && (linkType === "recovery" || linkType === "invite" || linkType === "signup")){
+    $("loginBox").classList.add("hidden");
+    $("appBox").classList.add("hidden");
+    $("userBar").classList.add("hidden");
+    $("pwBox").classList.remove("hidden");
+    return;
+  }
   if (session){
     if (/access_token=/.test(window.location.hash || "")) window.history.replaceState(null, "", window.location.pathname + window.location.search);
     $("userEmail").textContent = session.user.email;
@@ -673,6 +693,16 @@ $("loginForm").addEventListener("submit", async e=>{
   $("btnLogin").disabled = false;
   if (error) $("loginMsg").textContent = t("loginFail") + error.message;
   else { $("loginMsg").textContent = ""; checkSession(); }
+});
+$("pwForm").addEventListener("submit", async e=>{
+  e.preventDefault();
+  const p1 = $("pw1").value, p2 = $("pw2").value;
+  if (p1 !== p2){ $("pwMsg").textContent = "两次输入的密码不一致 · 비밀번호가 일치하지 않습니다"; return; }
+  const { error } = await sb.auth.updateUser({ password: p1 });
+  if (error){ $("pwMsg").textContent = "保存失败 · 저장 실패: " + error.message; return; }
+  window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  $("pw1").value = ""; $("pw2").value = ""; $("pwMsg").textContent = "";
+  checkSession();
 });
 $("btnGoogle").addEventListener("click", async ()=>{
   const { error } = await sb.auth.signInWithOAuth({ provider:"google", options:{ redirectTo: window.location.href.split("#")[0] } });
